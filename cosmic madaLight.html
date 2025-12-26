@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cosmic Mandalight</title>
+    <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@300;500&display=swap" rel="stylesheet">
+    <style>
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; 
+            background: #020205; /* Màu nền gốc không phải đen tuyền mà là xanh đen thẳm */
+            font-family: 'Quicksand', sans-serif;
+        }
+
+        canvas {
+            display: block;
+            /* Tăng độ tương phản để background nổi bật nhưng hạt vẫn rực rỡ */
+            filter: contrast(1.1) saturate(1.4) brightness(1.1);
+        }
+
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            transition: opacity 1s ease;
+        }
+
+        .start-btn {
+            pointer-events: auto;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white; padding: 20px 60px; font-size: 20px;
+            border-radius: 50px; letter-spacing: 3px; text-transform: uppercase;
+            backdrop-filter: blur(10px); cursor: pointer;
+            box-shadow: 0 0 30px rgba(0, 150, 255, 0.1);
+            transition: all 0.5s ease;
+        }
+        .start-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            box-shadow: 0 0 50px rgba(0, 200, 255, 0.4);
+            transform: scale(1.05); letter-spacing: 5px;
+        }
+
+        .corner-ui {
+            position: absolute; bottom: 20px; right: 20px;
+            color: rgba(255,255,255,0.5); font-size: 13px; text-align: right;
+            transition: opacity 0.5s; pointer-events: none;
+        }
+        .mode-text {
+            font-size: 16px; color: cyan; text-shadow: 0 0 10px cyan; margin-bottom: 5px;
+            opacity: 0; transition: opacity 0.5s;
+        }
+        .hint-text {
+            font-size: 11px; opacity: 0.6; margin-top: 5px; font-style: italic;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <h1 style="color: white; font-weight: 300; letter-spacing: 10px; margin-bottom: 40px; text-shadow: 0 0 20px rgba(255,255,255,0.5);">COSMIC MANDALIGHT</h1>
+        <button class="start-btn" id="startBtn">Enjoy Now </button>
+    </div>
+
+    <div class="corner-ui" id="game-ui">
+        <div class="mode-text" id="symmetry-display">SYMMETRY: OFF</div>
+        <div>Move slow to create Art • Stop to find Peace</div>
+        <div class="hint-text">Press 'T' to toggle Meditation Mode</div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+/**
+ * COSMIC FLOW: DEEP SPACE MANDALA
+ * Core Features (Preserved):
+ * 1. Breathing Symmetry
+ * 2. Moment of Stillness
+ * 3. Harmonic Color Drift
+ * 4. Soul Trail
+ * 5. Silent Mode
+ * * NEW Feature:
+ * 6. Twin Nebula Background: A deep, shifting, dual-color ambient background system.
+ */
+
+const CONFIG = {
+    particleCount: 400,
+    drag: 0.96,           
+    gravity: 0,           
+    baseSize: 3,
+    scale: [130.81, 155.56, 174.61, 196.00, 233.08, 261.63, 311.13, 349.23, 392.00, 466.16],
+    symmetryLevels: [1, 2, 4, 8]
+};
+
+const State = {
+    playing: false,
+    globalHue: 200, // Bắt đầu ở màu xanh biển sâu
+    symmetryIndex: 0,
+    score: 0,
+    mouseX: 0, mouseY: 0,
+    stillTimer: 0,
+    meditation: false
+};
+
+// --- AUDIO SETUP ---
+const Audio = {
+    ctx: null, master: null, reverb: null,
+    init() {
+        if (this.ctx) return;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.4;
+        this.reverb = this.ctx.createConvolver();
+        this.reverb.buffer = this.impulse(4, 3);
+        this.reverb.connect(this.master);
+        this.master.connect(this.ctx.destination);
+    },
+    impulse(d, decay) {
+        const L = this.ctx.sampleRate * d, D = this.ctx.createBuffer(2, L, this.ctx.sampleRate);
+        for (let i=0; i<L; i++) D.getChannelData(0)[i] = D.getChannelData(1)[i] = (Math.random()*2-1)*Math.pow(1-i/L, decay);
+        return D;
+    },
+    playTone(velocity, isCalm) {
+        if (!this.ctx) return;
+        const idx = Math.floor(Math.random() * CONFIG.scale.length);
+        const freq = CONFIG.scale[idx];
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        const g = this.ctx.createGain();
+        const duration = isCalm ? 6 : 4; 
+        const vol = Math.min(velocity / 20, 0.5); 
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(vol, t + 0.1);
+        g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+        osc.connect(g);
+        g.connect(this.reverb); g.connect(this.master); 
+        osc.start(t); osc.stop(t + duration + 1);
+    }
+};
+
+// --- CANVAS ---
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let width, height, centerX, centerY;
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    centerX = width / 2;
+    centerY = height / 2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// --- PARTICLES ---
+class Particle {
+    constructor() { this.active = false; }
+    init(x, y, hue, speed, isCalm) {
+        this.x = x; this.y = y; this.lx = x; this.ly = y;
+        this.active = true;
+        const angle = Math.random() * Math.PI * 2;
+        this.vx = Math.cos(angle) * speed;
+        this.vy = Math.sin(angle) * speed;
+        this.life = isCalm ? 1.5 : 1; 
+        this.decay = Math.random() * 0.01 + 0.005;
+        this.hue = hue;
+        this.size = Math.random() * CONFIG.baseSize + 1;
+        this.isCalm = isCalm;
+    }
+    update() {
+        if (!this.active) return;
+        this.lx = this.x; this.ly = this.y;
+        this.x += this.vx; this.y += this.vy;
+        this.vx *= CONFIG.drag; this.vy *= CONFIG.drag;
+        const turbulence = this.isCalm ? 0.05 : 0.2;
+        this.vx += (Math.random() - 0.5) * turbulence;
+        this.vy += (Math.random() - 0.5) * turbulence;
+        this.life -= this.decay;
+        if (this.life <= 0) this.active = false;
+    }
+    draw(ctx) {
+        if (!this.active) return;
+        ctx.beginPath();
+        ctx.moveTo(this.lx, this.ly);
+        ctx.lineTo(this.x, this.y);
+        ctx.lineWidth = this.size * this.life;
+        const hueShift = (1 - this.life) * 40; 
+        ctx.strokeStyle = `hsla(${this.hue + hueShift}, 100%, 60%, ${this.life})`;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+    }
+}
+
+const pool = Array.from({length: CONFIG.particleCount * 4}, () => new Particle()); 
+
+function spawnSymmetry(x, y, hue, speed, isCalm) {
+    const symCount = CONFIG.symmetryLevels[State.symmetryIndex];
+    const angleStep = (Math.PI * 2) / symCount;
+    const breathe = 1 + Math.sin(Date.now() * 0.0005) * 0.03; 
+    const relX = x - centerX;
+    const relY = y - centerY;
+    const dist = Math.sqrt(relX*relX + relY*relY) * breathe;
+    const baseAngle = Math.atan2(relY, relX);
+
+    for (let i = 0; i < symCount; i++) {
+        const angle = baseAngle + (angleStep * i);
+        const finalX = centerX + Math.cos(angle) * dist;
+        const finalY = centerY + Math.sin(angle) * dist;
+        let spawned = 0;
+        for(let p of pool) {
+            if(!p.active) {
+                p.init(finalX, finalY, hue + (i * 15), speed, isCalm);
+                spawned++;
+                if(spawned >= 1) break; 
+            }
+        }
+    }
+}
+
+// --- TARGET ---
+const Target = {
+    x: 0, y: 0, hue: 0,
+    respawn() {
+        this.x = Math.random() * (width - 200) + 100;
+        this.y = Math.random() * (height - 200) + 100;
+        this.hue = Math.random() * 360;
+    },
+    draw(ctx) {
+        const g = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, 30);
+        g.addColorStop(0, `hsla(${this.hue}, 100%, 80%, 1)`);
+        g.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(this.x, this.y, 30, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(this.x, this.y, 4, 0, Math.PI*2); ctx.fill();
+    }
+};
+Target.respawn();
+
+// --- EVENTS ---
+window.addEventListener('mousemove', e => {
+    State.mouseX = e.clientX; State.mouseY = e.clientY;
+    if(Audio.ctx && Audio.ctx.state === 'suspended') Audio.ctx.resume();
+});
+window.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() === 't') {
+        State.meditation = !State.meditation;
+        document.getElementById('game-ui').style.opacity = State.meditation ? 0 : 1;
+    }
+});
+document.getElementById('startBtn').addEventListener('click', () => {
+    Audio.init(); State.playing = true;
+    document.getElementById('ui-layer').style.opacity = 0;
+    setTimeout(() => document.getElementById('ui-layer').style.display = 'none', 1000);
+    const ui = document.getElementById('symmetry-display');
+    ui.style.opacity = 1; ui.textContent = "SYMMETRY: 1x (Start)";
+});
+
+// --- MAIN LOOP ---
+let lastX = 0, lastY = 0;
+
+function loop() {
+    requestAnimationFrame(loop);
+
+    // [BACKGROUND SYSTEM UPGRADE]
+    // 1. Fade Effect (Trail) - Dùng màu xanh đen rất nhạt thay vì đen tuyền
+    // Điều này giúp "giữ" lại các vệt sáng lâu hơn và trông tự nhiên hơn
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(2, 2, 5, 0.1)'; 
+    ctx.fillRect(0, 0, width, height);
+
+    // 2. Twin Nebula System (Tinh vân kép)
+    // Tinh vân di chuyển rất chậm theo thời gian
+    const time = Date.now() * 0.0003;
+    
+    // Nebula 1: Màu chủ đạo (Primary Hue)
+    const x1 = centerX + Math.sin(time) * (width * 0.3);
+    const y1 = centerY + Math.cos(time * 1.1) * (height * 0.3);
+    const grad1 = ctx.createRadialGradient(x1, y1, 0, x1, y1, width * 0.8);
+    // Độ trong suốt rất thấp (0.05) để không lấn át hạt
+    grad1.addColorStop(0, `hsla(${State.globalHue}, 60%, 15%, 0.08)`);
+    grad1.addColorStop(1, 'transparent');
+    ctx.fillStyle = grad1;
+    ctx.fillRect(0, 0, width, height);
+
+    // Nebula 2: Màu Harmonic (Lệch 40-60 độ) - Tạo chiều sâu màu sắc
+    const x2 = centerX + Math.sin(time * 0.8 + 2) * (width * 0.4);
+    const y2 = centerY + Math.cos(time * 0.5 + 1) * (height * 0.4);
+    const grad2 = ctx.createRadialGradient(x2, y2, 0, x2, y2, width * 0.7);
+    grad2.addColorStop(0, `hsla(${State.globalHue + 50}, 60%, 10%, 0.06)`);
+    grad2.addColorStop(1, 'transparent');
+    ctx.fillStyle = grad2;
+    ctx.fillRect(0, 0, width, height);
+
+    // [END BACKGROUND SYSTEM]
+
+    if(!State.playing) return;
+
+    ctx.globalCompositeOperation = 'lighter'; // Neon blending
+
+    const dx = State.mouseX - lastX;
+    const dy = State.mouseY - lastY;
+    const speed = Math.sqrt(dx*dx + dy*dy);
+    
+    if (speed < 1.0) State.stillTimer++; else State.stillTimer = 0;
+    const isCalm = State.stillTimer > 90;
+
+    if (speed > 1) {
+        const amount = Math.min(speed / 2, 5); 
+        for(let i=0; i<amount; i++) {
+             const randX = State.mouseX + (Math.random()-0.5)*10;
+             const randY = State.mouseY + (Math.random()-0.5)*10;
+             spawnSymmetry(randX, randY, State.globalHue, speed * 0.1, isCalm);
+        }
+    }
+    lastX = State.mouseX; lastY = State.mouseY;
+
+    for(let p of pool) { p.update(); p.draw(ctx); }
+
+    if (!State.meditation) {
+        Target.draw(ctx);
+        const distToTarget = Math.hypot(State.mouseX - Target.x, State.mouseY - Target.y);
+        
+        if (distToTarget < 40) {
+            for(let i=0; i<30; i++) spawnSymmetry(Target.x, Target.y, Target.hue, Math.random()*5 + 2, false);
+            Audio.playTone(speed, isCalm); 
+            State.globalHue = Target.hue; 
+            Target.respawn();
+            State.score++;
+            if(State.score === 5) { State.symmetryIndex = 1; updateSymUI("2x (Mirror)"); }
+            if(State.score === 15) { State.symmetryIndex = 2; updateSymUI("4x (Kaleidoscope)"); }
+            if(State.score === 30) { State.symmetryIndex = 3; updateSymUI("8x (Mandala - MAX)"); }
+        }
+    }
+
+    // Harmonic Color Drift (Vẫn giữ nguyên để Background đổi màu theo)
+    State.globalHue += 0.1 + Math.sin(Date.now() * 0.0005) * 0.05;
+}
+
+function updateSymUI(text) {
+    const el = document.getElementById('symmetry-display');
+    el.style.opacity = 0;
+    setTimeout(() => {
+        el.textContent = `SYMMETRY: ${text}`;
+        el.style.opacity = 1; el.style.transform = "scale(1.2)";
+        setTimeout(() => el.style.transform = "scale(1)", 200);
+    }, 500);
+}
+
+loop();
+
+</script>
+</body>
+</html>
